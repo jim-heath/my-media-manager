@@ -13,7 +13,7 @@ import { environment } from '../../../environments/environment';
       <div class="collection-header">
         <h2>Browse Collection</h2>
         <div class="total-counter">
-          <span class="counter-number">{{ animatedCount }}</span>
+          <span class="counter-number">{{ animatedCount | number }}</span>
           <span class="counter-label">titles</span>
         </div>
       </div>
