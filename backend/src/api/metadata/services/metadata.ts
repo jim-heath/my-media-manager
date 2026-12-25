@@ -3,6 +3,7 @@ import FormData from 'form-data';
 import fs from 'fs';
 import path from 'path';
 import os from 'os';
+import { detectImageType } from '../../album/validation';
 
 // A meaningful, unique User-Agent is REQUIRED by MusicBrainz. Generic/placeholder
 // strings (e.g. user@example.com) get rate-limited or blocked. Override via env.
@@ -365,11 +366,11 @@ export default {
   // Tries the specific release first, then falls back to the release group
   // (many releases have no image while their release group does).
   async fetchCoverArtArchive(mbid: string, releaseGroupMbid?: string | null) {
-    const release = await this.fetchCoverArtFrom(`http://coverartarchive.org/release/${mbid}`);
+    const release = await this.fetchCoverArtFrom(`https://coverartarchive.org/release/${mbid}`);
     if (release) return release;
 
     if (releaseGroupMbid) {
-      return await this.fetchCoverArtFrom(`http://coverartarchive.org/release-group/${releaseGroupMbid}`);
+      return await this.fetchCoverArtFrom(`https://coverartarchive.org/release-group/${releaseGroupMbid}`);
     }
 
     return null;
@@ -640,8 +641,16 @@ export default {
         return null;
       }
 
+      // Verify the payload is actually a supported image via magic bytes
+      const detectedType = detectImageType(Buffer.from(response.data));
+      if (!detectedType) {
+        strapi.log.warn(`[${source}] Skipping cover: payload is not a JPEG/PNG/WebP image`);
+        return null;
+      }
+      const coverExt = detectedType === 'jpeg' ? 'jpg' : detectedType;
+
       // Save to temp file
-      const tempFile = path.join(os.tmpdir(), `cover_${album.documentId}_${Date.now()}.jpg`);
+      const tempFile = path.join(os.tmpdir(), `cover_${album.documentId}_${Date.now()}.${coverExt}`);
       fs.writeFileSync(tempFile, Buffer.from(response.data));
       strapi.log.info(`[${source}] Cover saved to temp file: ${tempFile} (${response.data.length} bytes)`);
 
@@ -653,15 +662,15 @@ export default {
       const uploadData = {
         data: {
           fileInfo: {
-            name: `cover_${fileId}.jpg`,
+            name: `cover_${fileId}.${coverExt}`,
             alternativeText: `${album.artist} - ${album.title} cover`,
             caption: `Album cover for ${album.title}`
           }
         },
         files: {
           filepath: tempFile,
-          originalFilename: `cover_${fileId}.jpg`,
-          mimetype: 'image/jpeg',
+          originalFilename: `cover_${fileId}.${coverExt}`,
+          mimetype: `image/${detectedType}`,
           size: response.data.length
         }
       };

@@ -11,9 +11,11 @@ import {
   parseSearchField,
   escapeCsvFormula,
   detectImageType,
+  parseCsv,
   isValidReleaseDate,
   buildYearFilter
 } from '../validation';
+import { clientErrorMessage } from '../../../utils/errors';
 
 const MAX_IMPORT_FILE_SIZE = 5 * 1024 * 1024; // 5MB
 const MAX_IMPORT_ROWS = 10000;
@@ -41,32 +43,47 @@ export default factories.createCoreController('api::album.album', ({ strapi }) =
 
     try {
       const buffer = fs.readFileSync(file.filepath || file.path);
-      const lines = buffer.toString().split('\n').filter(line => line.trim());
+      const records = parseCsv(buffer.toString());
 
-      if (lines.length - 1 > MAX_IMPORT_ROWS) {
+      if (records.length === 0) {
+        return ctx.badRequest('CSV file is empty.');
+      }
+
+      const dataRecords = records.slice(1);
+      if (dataRecords.length > MAX_IMPORT_ROWS) {
         return ctx.badRequest(`CSV has too many rows. Maximum is ${MAX_IMPORT_ROWS}.`);
       }
-      
-      // Parse CSV header
-      const headers = lines[0].split(',').map(h => h.trim().toLowerCase());
-      
-      for (let i = 1; i < lines.length; i++) {
-        const line = lines[i];
-        const values = line.split(',').map(v => v.trim().replace(/^"|"$/g, ''));
-        
+
+      // First record is the header row
+      const headers = records[0].map(h => h.trim().toLowerCase());
+
+      for (let i = 0; i < dataRecords.length; i++) {
+        const values = dataRecords[i];
+        const lineNo = i + 2; // header is line 1
+
         const row: Record<string, string> = {};
         headers.forEach((h, idx) => {
           row[h] = values[idx] || '';
         });
 
         const upc = (row.upc || '').trim();
-        const artist = row.artist || '';
-        const title = row.title || '';
+        const artist = sanitizeText(row.artist);
+        const title = sanitizeText(row.title);
 
         // UPC is optional (some CDs have no barcode); artist + title are required
         if (!artist || !title) {
           results.failed++;
-          results.errors.push(`Line ${i + 1}: Missing required fields (artist and title)`);
+          results.errors.push(`Line ${lineNo}: Missing required fields (artist and title)`);
+          continue;
+        }
+
+        const validationError = validateAlbumInput(
+          { upc, artist, title },
+          { requireNames: true }
+        );
+        if (validationError) {
+          results.failed++;
+          results.errors.push(`Line ${lineNo}: ${validationError}`);
           continue;
         }
 
@@ -104,7 +121,8 @@ export default factories.createCoreController('api::album.album', ({ strapi }) =
           results.imported++;
         } catch (err: any) {
           results.failed++;
-          results.errors.push(`Line ${i + 1}: ${err.message}`);
+          strapi.log.error(`[import] Line ${lineNo} failed`, err);
+          results.errors.push(`Line ${lineNo}: ${clientErrorMessage('Import failed', err)}`);
         }
       }
 
@@ -116,7 +134,8 @@ export default factories.createCoreController('api::album.album', ({ strapi }) =
 
       return results;
     } catch (error: any) {
-      return ctx.badRequest('Error processing CSV: ' + error.message);
+      strapi.log.error('[import] Error processing CSV', error);
+      return ctx.badRequest(clientErrorMessage('Error processing CSV', error));
     }
   },
 
@@ -274,7 +293,8 @@ export default factories.createCoreController('api::album.album', ({ strapi }) =
       
       return { data: updated };
     } catch (error: any) {
-      return ctx.badRequest('Enrichment failed: ' + error.message);
+      strapi.log.error('[enrich] Enrichment failed', error);
+      return ctx.badRequest(clientErrorMessage('Enrichment failed', error));
     }
   },
 
@@ -359,7 +379,8 @@ export default factories.createCoreController('api::album.album', ({ strapi }) =
 
       return { data: updated };
     } catch (error: any) {
-      return ctx.badRequest('Failed to save tracks: ' + error.message);
+      strapi.log.error('[saveTracks] Failed to save tracks', error);
+      return ctx.badRequest(clientErrorMessage('Failed to save tracks', error));
     }
   },
 
@@ -390,7 +411,8 @@ export default factories.createCoreController('api::album.album', ({ strapi }) =
 
       return { data: album };
     } catch (error: any) {
-      return ctx.badRequest('Failed to create album: ' + error.message);
+      strapi.log.error('[create] Failed to create album', error);
+      return ctx.badRequest(clientErrorMessage('Failed to create album', error));
     }
   },
 
@@ -436,7 +458,8 @@ export default factories.createCoreController('api::album.album', ({ strapi }) =
 
       return { data: updated };
     } catch (error: any) {
-      return ctx.badRequest('Failed to update album: ' + error.message);
+      strapi.log.error('[update] Failed to update album', error);
+      return ctx.badRequest(clientErrorMessage('Failed to update album', error));
     }
   },
 
@@ -494,19 +517,21 @@ export default factories.createCoreController('api::album.album', ({ strapi }) =
         }
       }
 
-      // Upload new cover
+      // Upload new cover; name and mimetype come from the detected bytes,
+      // never the client-supplied filename/mimetype.
+      const coverExt = detectedType === 'jpeg' ? 'jpg' : detectedType;
       const uploadData = {
         data: {
           fileInfo: {
-            name: `cover_${album.documentId}.jpg`,
+            name: `cover_${album.documentId}.${coverExt}`,
             alternativeText: `${album.artist} - ${album.title} cover`,
             caption: `Album cover for ${album.title}`
           }
         },
         files: {
           filepath: file.filepath || file.path,
-          originalFilename: file.originalFilename || file.name || 'cover.jpg',
-          mimetype: file.mimetype || file.type || 'image/jpeg',
+          originalFilename: `cover.${coverExt}`,
+          mimetype: `image/${detectedType}`,
           size: file.size
         }
       };
@@ -528,7 +553,8 @@ export default factories.createCoreController('api::album.album', ({ strapi }) =
 
       return { data: updated };
     } catch (error: any) {
-      return ctx.badRequest('Cover upload failed: ' + error.message);
+      strapi.log.error('[uploadCover] Cover upload failed', error);
+      return ctx.badRequest(clientErrorMessage('Cover upload failed', error));
     }
   },
 
@@ -577,7 +603,8 @@ export default factories.createCoreController('api::album.album', ({ strapi }) =
 
       return { success: true, message: 'Album deleted successfully' };
     } catch (error: any) {
-      return ctx.badRequest('Failed to delete album: ' + error.message);
+      strapi.log.error('[delete] Failed to delete album', error);
+      return ctx.badRequest(clientErrorMessage('Failed to delete album', error));
     }
   },
 
@@ -666,8 +693,8 @@ export default factories.createCoreController('api::album.album', ({ strapi }) =
         note: 'Processing 50 albums per run from iTunes/Deezer. Check server logs for progress.'
       };
     } catch (error: any) {
-      strapi.log.error('[fetchCovers] Error:', error.message);
-      return ctx.badRequest('Failed to start cover fetch: ' + error.message);
+      strapi.log.error('[fetchCovers] Failed to start cover fetch', error);
+      return ctx.badRequest(clientErrorMessage('Failed to start cover fetch', error));
     }
   },
 
@@ -698,8 +725,8 @@ export default factories.createCoreController('api::album.album', ({ strapi }) =
         note: 'Processing 50 albums every 5 minutes. Check server logs for progress.'
       };
     } catch (error: any) {
-      strapi.log.error('[enrichPending] Error:', error.message);
-      return ctx.badRequest('Failed to start enrichment: ' + error.message);
+      strapi.log.error('[enrichPending] Failed to start enrichment', error);
+      return ctx.badRequest(clientErrorMessage('Failed to start enrichment', error));
     }
   }
 }));

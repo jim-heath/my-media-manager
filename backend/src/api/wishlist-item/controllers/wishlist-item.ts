@@ -11,6 +11,7 @@ import {
   parseWishlistSearchField,
   validateWishlistInput
 } from '../validation';
+import { clientErrorMessage } from '../../../utils/errors';
 
 export default factories.createCoreController('api::wishlist-item.wishlist-item', ({ strapi }) => ({
   // Search and Browse
@@ -101,7 +102,8 @@ export default factories.createCoreController('api::wishlist-item.wishlist-item'
 
       return { data: item };
     } catch (error: any) {
-      return ctx.badRequest('Failed to create wishlist item: ' + error.message);
+      strapi.log.error('[create] Failed to create wishlist item', error);
+      return ctx.badRequest(clientErrorMessage('Failed to create wishlist item', error));
     }
   },
 
@@ -151,7 +153,8 @@ export default factories.createCoreController('api::wishlist-item.wishlist-item'
 
       return { data: updated };
     } catch (error: any) {
-      return ctx.badRequest('Failed to update wishlist item: ' + error.message);
+      strapi.log.error('[update] Failed to update wishlist item', error);
+      return ctx.badRequest(clientErrorMessage('Failed to update wishlist item', error));
     }
   },
 
@@ -209,19 +212,21 @@ export default factories.createCoreController('api::wishlist-item.wishlist-item'
         }
       }
 
-      // Upload new cover
+      // Upload new cover; name and mimetype come from the detected bytes,
+      // never the client-supplied filename/mimetype.
+      const coverExt = detectedType === 'jpeg' ? 'jpg' : detectedType;
       const uploadData = {
         data: {
           fileInfo: {
-            name: `wishlist_cover_${item.documentId}.jpg`,
+            name: `wishlist_cover_${item.documentId}.${coverExt}`,
             alternativeText: `${item.artist} - ${item.title || 'Untitled'} cover`,
             caption: `Cover for ${item.title || 'Untitled'}`
           }
         },
         files: {
           filepath: file.filepath || file.path,
-          originalFilename: file.originalFilename || file.name || 'cover.jpg',
-          mimetype: file.mimetype || file.type || 'image/jpeg',
+          originalFilename: `cover.${coverExt}`,
+          mimetype: `image/${detectedType}`,
           size: file.size
         }
       };
@@ -243,7 +248,8 @@ export default factories.createCoreController('api::wishlist-item.wishlist-item'
 
       return { data: updated };
     } catch (error: any) {
-      return ctx.badRequest('Cover upload failed: ' + error.message);
+      strapi.log.error('[uploadCover] Cover upload failed', error);
+      return ctx.badRequest(clientErrorMessage('Cover upload failed', error));
     }
   },
 
@@ -295,7 +301,8 @@ export default factories.createCoreController('api::wishlist-item.wishlist-item'
 
       return { data: populated };
     } catch (error: any) {
-      return ctx.badRequest('Failed to mark as purchased: ' + error.message);
+      strapi.log.error('[purchase] Failed to mark as purchased', error);
+      return ctx.badRequest(clientErrorMessage('Failed to mark as purchased', error));
     }
   },
 
@@ -331,7 +338,8 @@ export default factories.createCoreController('api::wishlist-item.wishlist-item'
 
       return { success: true, message: 'Wishlist item deleted successfully' };
     } catch (error: any) {
-      return ctx.badRequest('Failed to delete wishlist item: ' + error.message);
+      strapi.log.error('[delete] Failed to delete wishlist item', error);
+      return ctx.badRequest(clientErrorMessage('Failed to delete wishlist item', error));
     }
   }
 }));

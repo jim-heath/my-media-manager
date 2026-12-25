@@ -90,73 +90,25 @@ Point an `A` record for `your-domain.com` at the server's public IP.
 
 ## 5. Configure nginx
 
-Create `/etc/nginx/sites-available/your-domain.com`:
+Templates live in `build/nginx/`:
 
-```nginx
-limit_req_zone $binary_remote_addr zone=app_api:10m rate=50r/m;
-limit_req_zone $binary_remote_addr zone=app_auth:10m rate=5r/m;
+- `your-domain.com.conf` -> `/etc/nginx/sites-available/your-domain.com`
+- `mmm-security-headers.conf` and `mmm-strapi-proxy.conf` -> `/etc/nginx/snippets/`
 
-server {
-    listen 80;
-    server_name your-domain.com;
-    return 301 https://$host$request_uri;
-}
+Replace the domain, certificate paths, web root, backend port (`<BACKEND_PORT>`,
+in `mmm-strapi-proxy.conf`) and `<ADMIN_IP>`. What it does:
 
-server {
-    listen 443 ssl;
-    http2 on;
-    server_name your-domain.com;
-
-    ssl_certificate     /path/to/fullchain.pem;
-    ssl_certificate_key /path/to/privkey.pem;
-
-    add_header X-Frame-Options "SAMEORIGIN" always;
-    add_header X-Content-Type-Options "nosniff" always;
-    add_header Referrer-Policy "strict-origin-when-cross-origin" always;
-
-    client_max_body_size 10M;
-
-    root /path/to/webroot;
-    index index.html;
-
-    location / {
-        try_files $uri $uri/ /index.html;
-    }
-
-    # Brute-force protection for login/registration endpoints
-    location /api/auth/ {
-        limit_req zone=app_auth burst=5 nodelay;
-        proxy_pass http://127.0.0.1:<BACKEND_PORT>;
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $scheme;
-    }
-
-    location ~ ^/(api|upload|admin|content-manager|content-type-builder|users-permissions|i18n) {
-        proxy_pass http://127.0.0.1:<BACKEND_PORT>;
-        proxy_http_version 1.1;
-        proxy_set_header Upgrade $http_upgrade;
-        proxy_set_header Connection 'upgrade';
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $scheme;
-        proxy_cache_bypass $http_upgrade;
-    }
-
-    location ~ ^/api/albums/(import|export) {
-        limit_req zone=app_api burst=10 nodelay;
-        proxy_pass http://127.0.0.1:<BACKEND_PORT>;
-        proxy_set_header Host $host;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $scheme;
-    }
-}
-```
+- Serves the Angular build at `/` with HSTS and a Content-Security-Policy. The
+  CSP's `script-src-attr` hash only allows the `onload="this.media='all'"`
+  handler Angular's critical-CSS inlining adds; if the build ever emits a
+  different inline handler, update the hash or the stylesheet will not apply.
+- Proxies `/uploads/` (public cover images), `/api` and the admin paths to
+  Strapi. The admin panel and admin APIs are restricted to one IP.
+- Rate-limits `/api/auth/` (5/min, burst 5) and the import/export endpoints.
+- Overwrites `X-Forwarded-For` with the real client address; Strapi trusts it
+  via `proxy: { koa: true, maxIpsCount: 1 }` in `config/server.ts`.
 
 Notes:
-- `http2 on;` requires nginx 1.25.1+. On older nginx use `listen 443 ssl http2;` instead.
 - Obtain a TLS certificate however you prefer (e.g. `certbot --nginx -d your-domain.com`).
 
 Create the web root and enable the site:
@@ -225,3 +177,27 @@ The site should return `200`; protected write endpoints (e.g.
 `/api/albums/import`) should return `401` without authentication.
 </CodeContent>
 <parameter name="EmptyFile">false
+
+## Scripted redeploys (from the workstation)
+
+After the one-time setup above, redeploy both halves from this checkout.
+Copy `deploy/deploy.env.example` to `deploy/deploy.env` (gitignored) and fill
+in the server's host, ssh user, backend directory, web root and pm2 process
+name, then:
+
+```bash
+DEPLOY_DRY_RUN=1 npm run deploy:prod
+npm run deploy:prod
+```
+
+`deploy:prod` builds the frontend locally, then `build/deploy.sh`:
+- rsyncs `backend/` to `DEPLOY_BACKEND_DIR` (skipping everything in
+  `build/deploy-exclude.txt`: `.env`, `node_modules`, `dist`, `public/uploads`,
+  local databases, tests), runs `npm ci` only when package files changed, runs
+  `npm run build` and `pm2 restart $DEPLOY_PM2_NAME` when anything changed;
+- rsyncs `frontend/dist/my-media-manager/` to `DEPLOY_WEB_DIR` with `--delete`.
+
+Options: `DEPLOY_PARTS=backend` or `DEPLOY_PARTS=frontend` to deploy one half,
+`DEPLOY_DELETE=1`, `DEPLOY_FORCE_BUILD=1`, `DEPLOY_NO_RELOAD=1` (see the
+header of `build/deploy.sh`). `deploy/deploy.sh --env production` is the
+non-interactive entry point for build tooling (`--describe` lists its options).

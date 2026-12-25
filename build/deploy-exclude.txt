@@ -1,0 +1,21 @@
+# Backend deploy exclude list (rsync --exclude-from, patterns anchored at
+# backend/). Anything NOT listed here IS deployed - when a new non-production
+# file/dir is added to backend/, add it here. Excluded paths are also protected
+# from DEPLOY_DELETE=1.
+/.env
+/.env.*
+/node_modules/
+/dist/
+/build/
+/.cache/
+/.tmp/
+/.strapi/
+/.strapi-updater.json
+/public/uploads/
+/tests/
+/jest.config.js
+*.db
+*.sqlite
+*.sqlite3
+*.log
+.DS_Store

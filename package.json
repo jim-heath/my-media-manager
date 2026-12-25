@@ -1,0 +1,10 @@
+{
+  "name": "my-media-manager",
+  "private": true,
+  "description": "Deploy scripts for the My Media Manager frontend and backend",
+  "scripts": {
+    "build:frontend": "npm --prefix frontend run build -- --configuration=production",
+    "deploy": "./build/deploy.sh",
+    "deploy:prod": "npm run build:frontend && DEPLOY_ENV=production npm run deploy"
+  }
+}

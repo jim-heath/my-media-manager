@@ -1,4 +1,4 @@
-export default () => {
+export default ({ env }) => {
   return {
     upload: {
       config: {
@@ -8,6 +8,13 @@ export default () => {
           }
         },
         sizeLimit: 1000000 // 1MB limit per SRS
+      }
+    },
+    'users-permissions': {
+      config: {
+        jwt: {
+          expiresIn: env('JWT_EXPIRES_IN', '7d')
+        }
       }
     }
   };

@@ -196,3 +196,66 @@ export function validateAlbumInput(
 
   return null;
 }
+
+/**
+ * Minimal RFC 4180 CSV parser. Handles quoted fields, "" escapes inside
+ * quotes, commas and newlines inside quoted fields, and CRLF or LF line
+ * endings. Strips a leading UTF-8 BOM and skips records that are entirely
+ * blank. Unquoted fields are trimmed; quoted fields keep their contents.
+ */
+export function parseCsv(text: string): string[][] {
+  const src = text.replace(/^\uFEFF/, '');
+  const records: string[][] = [];
+  let record: string[] = [];
+  let field = '';
+  let inQuotes = false;
+  let fieldQuoted = false;
+
+  const endField = () => {
+    record.push(fieldQuoted ? field : field.trim());
+    field = '';
+    fieldQuoted = false;
+  };
+  const endRecord = () => {
+    endField();
+    if (record.some(cell => cell !== '')) {
+      records.push(record);
+    }
+    record = [];
+  };
+
+  for (let i = 0; i < src.length; i++) {
+    const ch = src[i];
+    if (inQuotes) {
+      if (ch === '"') {
+        if (src[i + 1] === '"') {
+          field += '"';
+          i++;
+        } else {
+          inQuotes = false;
+        }
+      } else {
+        field += ch;
+      }
+    } else if (ch === '"' && field.trim() === '') {
+      inQuotes = true;
+      fieldQuoted = true;
+      field = '';
+    } else if (ch === ',') {
+      endField();
+    } else if (ch === '\r') {
+      if (src[i + 1] === '\n') i++;
+      endRecord();
+    } else if (ch === '\n') {
+      endRecord();
+    } else {
+      field += ch;
+    }
+  }
+
+  if (field !== '' || fieldQuoted || record.length > 0) {
+    endRecord();
+  }
+
+  return records;
+}

@@ -13,3 +13,7 @@ Thumbs.db
 .windsurf/
 .idea/
 .vscode/
+
+# Per-server deploy settings and server config copies
+deploy/deploy.env
+deploy/local/
